@@ -1,0 +1,28 @@
+# 密钥与环境
+.env
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+build/
+dist/
+*.spec
+
+# 语音模型（约 40MB/个，用 download_models.py 获取）
+models/
+
+# 运行产物
+captures/
+records/
+logs/
+*.jsonl
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
