@@ -1,4 +1,8 @@
-"""英语四级「语音 + 视觉」随身陪练 —— 全局配置。
+"""英语四级「语音 + 视觉」陪练（本地网页版）—— 全局配置。
+
+运行形态：浏览器端采集 + 本地 Flask 服务。
+摄像头、录音、播报全部在浏览器里完成（getUserMedia / WebAudio / speechSynthesis），
+本地服务只负责 OCR、语音转写、批改与记录读写，因此依赖只有 flask + requests。
 
 密钥不写在代码里，按下面任一方式提供：
   1) 项目根目录新建 .env 文件（参考 .env.example，已被 .gitignore 忽略）
@@ -12,7 +16,7 @@ import os
 import sys
 from pathlib import Path
 
-# 打包成 exe 后：模型等只读资源在 _MEIPASS，练习记录等可写数据放在 exe 旁边
+# 源码运行：资源与数据都在项目目录；被冻结（frozen）时只读资源在 _MEIPASS，可写数据在程序目录
 if getattr(sys, "frozen", False):
     BASE_DIR = Path(sys.executable).resolve().parent
     RESOURCE_DIR = Path(getattr(sys, "_MEIPASS", BASE_DIR))
@@ -39,6 +43,10 @@ def _load_dotenv(path: Path) -> None:
 
 _load_dotenv(BASE_DIR / ".env")
 
+# ---------------------------------------------------------------- 本地 Web 服务
+WEB_HOST = "127.0.0.1"          # 只监听本机，不对外暴露
+WEB_PORT = 8765
+
 # ---------------------------------------------------------------- 百度 OCR
 # 申请：百度智能云 → 文字识别 OCR → 创建应用（个人认证后有免费额度）
 BAIDU_API_KEY = os.getenv("BAIDU_OCR_API_KEY", "")
@@ -50,6 +58,13 @@ OCR_API_URL = os.getenv("OCR_API_URL", "https://aip.baidubce.com/rest/2.0/ocr/v1
 OCR_TIMEOUT = 30
 OCR_LANGUAGE_TYPE = "CHN_ENG"   # 中英文混合；纯英文材料也可改 ENG
 
+# ---------------------------------------------------------------- 百度语音识别
+# 与 OCR 使用同一个百度智能云账号；需在控制台开通「语音识别」服务
+ASR_TOKEN_URL = "https://openapi.baidu.com/oauth/2.0/token"
+ASR_API_URL = os.getenv("ASR_API_URL", "https://vop.baidu.com/server_api")
+ASR_DEV_PID = {"cn": 1537, "en": 1737}   # 1537 = 普通话；1737 = 英语
+ASR_TIMEOUT = 30
+
 # ---------------------------------------------------------------- 大模型批改
 # 默认 DeepSeek；任何 OpenAI 兼容接口都可以（通义、Kimi 等只改 BASE_URL 和 MODEL）
 LLM_API_KEY = os.getenv("LLM_API_KEY", "")
@@ -58,32 +73,10 @@ LLM_MODEL = os.getenv("LLM_MODEL", "deepseek-chat")
 LLM_TIMEOUT = 60
 LLM_TEMPERATURE = 0.3          # 评分任务不需要太多随机性
 
-# ---------------------------------------------------------------- 语音模型
-# 中文模型：英译汉（说中文翻译）；英文模型：造句（说英文句子）
-# 模型不入库，首次运行请执行：python download_models.py --lang cn / en
-CN_MODEL_NAME = "vosk-model-small-cn-0.22"
-EN_MODEL_NAME = "vosk-model-small-en-us-0.15"
-MODEL_DIR = Path(os.getenv("VOSK_MODEL_DIR", RESOURCE_DIR / "models"))
-EXTRA_MODEL_DIRS: list[Path] = []     # 想复用其他目录的模型时可在此追加
-
-AUDIO_SAMPLE_RATE = 16000
-AUDIO_BLOCK_SIZE = 4000        # 0.25 秒
-AUDIO_DEVICE = None            # None = 默认麦克风
-MAX_ANSWER_SECONDS = 30        # 单次回答最长录音时间
-SILENCE_STOP_SECONDS = 1.8     # 说完后静音这么久就自动结束录音
-MIN_ANSWER_SECONDS = 1.0       # 防止刚开始的静音被误判为“说完了”
-
-# ---------------------------------------------------------------- 摄像头 / 输出
-CAMERA_INDEX = int(os.getenv("CAMERA_INDEX", "0"))
-FRAME_WIDTH = 1280             # 拍照分辨率调高一点，OCR 更准
-FRAME_HEIGHT = 720
+# ---------------------------------------------------------------- 数据目录
 CAPTURE_DIR = BASE_DIR / "captures"
 RECORD_DIR = BASE_DIR / "records"
 LOG_DIR = BASE_DIR / "logs"
-
-# ---------------------------------------------------------------- TTS
-TTS_ENABLED = os.getenv("TTS_ENABLED", "1") not in ("0", "false", "False")
-TTS_RATE = 170
 
 # ---------------------------------------------------------------- 练习模式
 MODES = {

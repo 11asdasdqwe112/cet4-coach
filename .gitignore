@@ -15,9 +15,6 @@ dist/
 .pytest_cache/
 .ruff_cache/
 
-# 语音模型（约 40MB/个，用 download_models.py 获取）
-models/
-
 # 运行产物
 captures/
 records/

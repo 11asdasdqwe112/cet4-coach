@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>英语四级「语音 + 视觉」陪练 · 本地网页版</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <h1>英语四级「语音 + 视觉」陪练</h1>
+      <p class="sub">拍照 / 截屏识题 → 开口说 → 大模型批改打分 → 语音播报</p>
+    </div>
+    <div class="modes" id="mode-group">
+      <button type="button" class="mode-btn active" data-mode="sentence">说英文 · 造句</button>
+      <button type="button" class="mode-btn" data-mode="translate">说中文 · 英译汉</button>
+    </div>
+    <div class="chips">
+      <span class="chip" id="chip-llm">大模型：检测中…</span>
+      <span class="chip" id="chip-ocr">OCR：检测中…</span>
+    </div>
+  </header>
+
+  <div class="statusbar" id="statusbar">准备就绪：先拍一张题目，再点「开始回答」。</div>
+
+  <main class="layout">
+    <!-- ------------------------------------------------ 左栏：题目 -->
+    <section class="card">
+      <h2>题目</h2>
+      <div class="video-wrap">
+        <video id="video" autoplay playsinline muted></video>
+        <div class="video-hint" id="video-hint">摄像头未打开</div>
+      </div>
+      <div class="row">
+        <button type="button" id="btn-camera">打开摄像头</button>
+        <button type="button" id="btn-shot" disabled>拍照识别</button>
+        <button type="button" id="btn-upload">上传图片</button>
+        <button type="button" id="btn-screen">截屏识别</button>
+      </div>
+      <input type="file" id="file-input" accept="image/*" hidden>
+
+      <label class="label" for="ocr-text">识别文本（可直接编辑）</label>
+      <textarea id="ocr-text" rows="6"
+                placeholder="拍照、截屏或上传图片后，这里出现识别到的英文；也可以直接手动输入。"></textarea>
+
+      <label class="label" for="target-word">目标词（造句模式用，可点下面的词填入）</label>
+      <input type="text" id="target-word" placeholder="例如 abandon">
+      <div class="wordpick" id="wordpick"></div>
+    </section>
+
+    <!-- ------------------------------------------------ 中栏：开口练习 -->
+    <section class="card">
+      <h2>开口练习</h2>
+      <div class="row">
+        <button type="button" id="btn-record" class="record">● 开始回答</button>
+        <span class="lang-tip" id="lang-tip">语音识别：百度 · 英语</span>
+      </div>
+      <div class="level" title="麦克风音量">
+        <div class="level-bar" id="level-bar"></div>
+      </div>
+      <label class="label" for="answer-text">你的回答</label>
+      <textarea id="answer-text" rows="7" readonly
+                placeholder="点「开始回答」，说完停顿约 1.2 秒自动结束并识别。"></textarea>
+    </section>
+
+    <!-- ------------------------------------------------ 右栏：批改结果 -->
+    <section class="card">
+      <h2>批改结果</h2>
+      <div class="score" id="score">--</div>
+      <div class="score-note" id="score-note">还没有批改结果</div>
+      <dl class="result-list">
+        <dt>参考答案</dt>
+        <dd id="r-corrected">—</dd>
+        <dt>错误点</dt>
+        <dd><ul id="r-errors"><li>—</li></ul></dd>
+        <dt>更地道表达</dt>
+        <dd id="r-better">—</dd>
+        <dt>老师点评</dt>
+        <dd id="r-comment">—</dd>
+      </dl>
+      <div class="row">
+        <button type="button" id="btn-speak" disabled>朗读点评</button>
+        <button type="button" id="btn-retry">再练一次</button>
+      </div>
+    </section>
+  </main>
+
+  <!-- ------------------------------------------------ 今日记录 -->
+  <section class="card history">
+    <h2>今日记录</h2>
+    <table>
+      <thead>
+        <tr><th>时间</th><th>模式</th><th>分数</th><th>题干摘要</th></tr>
+      </thead>
+      <tbody id="history-body">
+        <tr><td colspan="4" class="empty">暂无记录</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>

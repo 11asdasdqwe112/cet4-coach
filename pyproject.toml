@@ -1,7 +1,7 @@
 [tool.ruff]
 line-length = 120
 target-version = "py310"
-exclude = [".venv", "models", "build", "dist"]
+exclude = [".venv", "models", "build", "dist", "templates", "static"]
 
 [tool.ruff.lint]
 # 只关注真实问题：语法错误、未定义名称、未使用导入等，不做风格强制
