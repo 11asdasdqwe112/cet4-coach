@@ -1,5 +1,7 @@
 # 英语四级「语音 + 视觉」随身陪练
 
+[![CI](https://github.com/11asdasdqwe112/cet4-coach/actions/workflows/ci.yml/badge.svg)](https://github.com/11asdasdqwe112/cet4-coach/actions/workflows/ci.yml)
+
 遇到不认识的单词或长难句，**拍照 / 截图 → OCR 提取英文 → 开口说出翻译或造句 → 大模型纠错评分**。
 专治备考中的「哑巴英语」，适合碎片化时间练习。
 
@@ -46,6 +48,12 @@ cet4-coach/
 
 运行后自动生成：`models/`（语音模型）、`captures/`（拍的图）、`records/`（练习记录）、`logs/`（日志），均已在 `.gitignore` 中排除。
 
+## 文档
+
+- [规格说明书](docs/01-spec.md)：背景、目标、功能需求与验收标准
+- [技术设计文档](docs/02-design.md)：架构、模块接口、数据设计、异常降级
+- [任务清单](docs/03-tasks.md)：里程碑、任务状态、风险与交付核对
+
 ## 快速开始
 
 ```bash
@@ -84,6 +92,16 @@ python main.py --source text --text "The library is a good place to study." --mo
 python main.py --auto --source camera --mode sentence   # 免键盘：拍照后直接录音，批改一次后退出
 python main.py --no-tts               # 关闭语音播报
 ```
+
+## 开发与测试
+
+```bash
+pip install pytest ruff
+ruff check .        # 静态检查（E9/F 规则）
+pytest -q           # 单元测试，仅覆盖纯逻辑，不需要网络与密钥
+```
+
+CI 在每次 push / PR 自动执行上述两步，配置见 [.github/workflows/ci.yml](.github/workflows/ci.yml)。测试只导入 `grader`/`config`，不安装 Qt、Vosk 等重型依赖。
 
 ## 打包成 exe（可选）
 
