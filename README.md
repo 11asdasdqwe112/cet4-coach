@@ -44,6 +44,7 @@ cet4-coach/
 ├─ config.py            # 全部配置项（密钥从 .env / 环境变量读取）
 ├─ ocr_engine.py        # 百度 OCR：token 缓存与失效重试
 ├─ grader.py            # 大模型评分，无 Key 时降级本地检查
+├─ mcp_server.py        # MCP Server（stdio）：把 OCR/转写/批改/记录暴露成 MCP 工具
 ├─ templates/index.html # 页面结构
 ├─ static/style.css     # 样式
 ├─ static/app.js        # 摄像头 / 录音 / 识别 / 批改 / 播报 / 记录
@@ -59,6 +60,7 @@ cet4-coach/
 - [规格说明书](docs/01-spec.md)：背景、目标、功能需求与验收标准
 - [技术设计文档](docs/02-design.md)：架构、模块接口、数据设计、异常降级
 - [任务清单](docs/03-tasks.md)：里程碑、任务状态、风险与交付核对
+- [部署运行说明](docs/04-deploy.md)：环境要求、一键启动、密钥配置、常见问题、局域网访问
 
 ## 快速开始
 
@@ -96,6 +98,36 @@ Windows 用户也可以直接**双击 `一键启动.bat`**，效果同上。
 4. 页面底部「今日记录」：每次批改完成后自动刷新。
 
 > 首次使用需在浏览器弹窗里允许麦克风 / 摄像头 / 屏幕共享权限；录音只在本地转成 WAV 后上传转写，不留原始音频。
+
+## 作为 MCP Server 使用（stdio）
+
+`mcp_server.py` 把同一套能力封装成 4 个 MCP 工具，走标准 **stdio** 传输（JSON-RPC 2.0，一行一条消息），
+只用标准库实现，不新增依赖；任何支持 stdio 的 MCP 客户端（Claude Desktop、Trae 等）都能直接挂载。
+
+```json
+{
+  "mcpServers": {
+    "cet4-coach": {
+      "command": "C:\\path\\to\\cet4-coach\\.venv\\Scripts\\python.exe",
+      "args": ["C:\\path\\to\\cet4-coach\\mcp_server.py"]
+    }
+  }
+}
+```
+
+| 工具 | 作用 | 参数 |
+| --- | --- | --- |
+| `ocr_image` | 识别图片里的中英文，返回按行文本 | `path` 图片路径 |
+| `transcribe_audio` | 16k 单声道 WAV → 文本 | `path`、`lang`（`cn` / `en`） |
+| `grade_answer` | 四级老师角色批改并打分 | `mode`、`source`、`answer` |
+| `list_records` | 读取某天练习记录（时间/模式/分数/题干） | `date`、`limit` |
+
+相对路径按项目目录解析；调用失败（未配置密钥、文件不存在、百度接口报错）时返回 `isError: true` 和中文原因，
+不会中断服务。手动自测：
+
+```bash
+echo {"jsonrpc":"2.0","id":1,"method":"tools/list"} | python mcp_server.py
+```
 
 ## 开发与测试
 

@@ -21,6 +21,7 @@ const MODE_LABEL = { sentence: "造句", translate: "英译汉" };
 const state = {
   mode: "sentence",
   videoStream: null,
+  shotUrl: null,      // 当前展示的题目图片（对象 URL）
   result: null,
   busy: false,
   rec: null,
@@ -41,6 +42,9 @@ function describeError(err) {
   if (err.name === "NotFoundError") return "没有找到可用设备";
   if (err.name === "NotReadableError") return "设备被其他程序占用";
   if (err.name === "SecurityError") return "浏览器安全策略阻止了访问";
+  if (err.message === "NOT_SUPPORTED") {
+    return "当前浏览器不支持录音接口，请改用 Chrome 或 Edge 打开 http://127.0.0.1:8765";
+  }
   return err.message || String(err);
 }
 
@@ -125,6 +129,7 @@ async function toggleCamera() {
     });
     state.videoStream = stream;
     $("video").srcObject = stream;
+    clearShot();          // 准备拍新的一张，先把旧图片收起来
     $("video-hint").classList.add("hidden");
     stream.getVideoTracks().forEach((track) => {
       track.addEventListener("ended", closeCamera);
@@ -142,8 +147,27 @@ function closeCamera() {
     state.videoStream = null;
   }
   $("video").srcObject = null;
-  $("video-hint").classList.remove("hidden");
+  $("video-hint").classList.toggle("hidden", Boolean(state.shotUrl));
   refreshButtons();
+}
+
+/* 已取到的题目图片固定在左框，直到下一次拍照 / 上传 / 截屏 */
+function showShot(blob) {
+  const img = $("shot-preview");
+  if (state.shotUrl) URL.revokeObjectURL(state.shotUrl);
+  state.shotUrl = URL.createObjectURL(blob);
+  img.src = state.shotUrl;
+  img.classList.remove("hidden");
+  $("video-hint").classList.add("hidden");
+}
+
+function clearShot() {
+  const img = $("shot-preview");
+  if (state.shotUrl) URL.revokeObjectURL(state.shotUrl);
+  state.shotUrl = null;
+  img.removeAttribute("src");
+  img.classList.add("hidden");
+  if (!state.videoStream) $("video-hint").classList.remove("hidden");
 }
 
 function canvasToBlob(canvas) {
@@ -208,6 +232,7 @@ async function sendOcr(blob) {
     return;
   }
   state.busy = true;
+  showShot(blob);       // 图片立刻固定在左框，识别期间也一直可见
   refreshButtons();
   setStatus("正在识别图片里的文字……", "busy");
   try {
@@ -325,26 +350,46 @@ function wavToBase64(samples) {
   return window.btoa(binary);
 }
 
-async function startRecording() {
-  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-    setStatus("当前浏览器不支持录音，请用 Chrome / Edge 打开 http://127.0.0.1:8765。", "error");
-    return;
+function openMicrophone() {
+  if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+    return navigator.mediaDevices.getUserMedia({
+      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
+    });
   }
+  // 部分旧内核（360 / QQ 浏览器兼容模式）只有前缀接口
+  const legacy = navigator.getUserMedia
+    || navigator.webkitGetUserMedia
+    || navigator.mozGetUserMedia;
+  if (!legacy) {
+    return Promise.reject(new Error("NOT_SUPPORTED"));
+  }
+  return new Promise((resolve, reject) => {
+    legacy.call(navigator, { audio: true }, resolve, reject);
+  });
+}
+
+async function startRecording() {
   const Ctx = window.AudioContext || window.webkitAudioContext;
   if (!Ctx) {
-    setStatus("当前浏览器不支持 WebAudio，无法录音。", "error");
+    setStatus("当前浏览器不支持 WebAudio，无法录音；请改用 Chrome 或 Edge 打开 http://127.0.0.1:8765。", "error");
     return;
   }
 
   let stream;
+  setStatus("正在请求麦克风权限……浏览器弹出授权时请点「允许」。", "busy");
+  const micPromise = openMicrophone();
+  const hintTimer = window.setTimeout(() => {
+    setStatus("仍在等待麦克风授权：请点地址栏的「允许」；若没有弹窗，检查地址栏左侧图标与系统隐私设置，或刷新页面重试。", "busy");
+  }, 8000);
   try {
-    stream = await navigator.mediaDevices.getUserMedia({
-      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
-    });
+    stream = await micPromise;
   } catch (err) {
+    window.clearTimeout(hintTimer);
     setStatus("无法使用麦克风：" + describeError(err), "error");
+    refreshButtons();
     return;
   }
+  window.clearTimeout(hintTimer);
 
   const ctx = new Ctx();
   try {
@@ -357,18 +402,22 @@ async function startRecording() {
     stream: stream,
     ctx: ctx,
     source: ctx.createMediaStreamSource(stream),
-    processor: ctx.createScriptProcessor(FRAME_SIZE, 1, 1),
     inRate: ctx.sampleRate,
     frames: [],
     hasVoice: false,
     lastVoiceAt: 0,
     startedAt: performance.now(),
     active: true,
+    received: 0,        // 收到的音频帧数，用于判断「麦克风到底有没有声音」
+    closers: [],        // 断开采集节点的函数
+    watchdog: 0,
+    engine: "unknown",
   };
 
-  session.processor.onaudioprocess = (event) => {
+  const handleSamples = (input) => {
     if (!session.active) return;
-    const samples = resampleTo16k(event.inputBuffer.getChannelData(0), session.inRate);
+    session.received += 1;
+    const samples = resampleTo16k(input, session.inRate);
     session.frames.push(samples);
 
     let peak = 0;
@@ -390,8 +439,39 @@ async function startRecording() {
     }
   };
 
-  session.source.connect(session.processor);
-  session.processor.connect(ctx.destination);   // Chrome 需要接到输出才会触发 onaudioprocess
+  // 优先 AudioWorklet（新内核更稳定），失败再退回 ScriptProcessor
+  try {
+    if (!ctx.audioWorklet || typeof AudioWorkletNode !== "function") {
+      throw new Error("worklet unavailable");
+    }
+    await ctx.audioWorklet.addModule("/static/recorder-worklet.js");
+    const node = new AudioWorkletNode(ctx, "pcm-recorder");
+    node.port.onmessage = (event) => handleSamples(event.data);
+    session.source.connect(node);
+    node.connect(ctx.destination);
+    session.closers.push(() => {
+      node.port.onmessage = null;
+      node.disconnect();
+    });
+    session.engine = "worklet";
+  } catch (err) {
+    const processor = ctx.createScriptProcessor(FRAME_SIZE, 1, 1);
+    processor.onaudioprocess = (event) => handleSamples(event.inputBuffer.getChannelData(0));
+    session.source.connect(processor);
+    processor.connect(ctx.destination);   // Chrome 需要接到输出才会触发回调
+    session.closers.push(() => {
+      processor.onaudioprocess = null;
+      processor.disconnect();
+    });
+    session.engine = "script";
+  }
+
+  // 看门狗：2.5 秒一帧都没收到，说明麦克风没出数据，直接给出可操作提示
+  session.watchdog = window.setTimeout(() => {
+    if (!session.active || session.received > 0) return;
+    setStatus("没有收到麦克风声音：请确认系统默认输入设备、浏览器已允许麦克风；仍不行请改用 Chrome / Edge。", "error");
+    finishRecording();
+  }, 2500);
 
   state.rec = session;
   refreshButtons();
@@ -403,15 +483,17 @@ async function finishRecording() {
   if (!session || !session.active) return;
   session.active = false;
   state.rec = null;
+  if (session.watchdog) window.clearTimeout(session.watchdog);
 
-  session.processor.onaudioprocess = null;
+  (session.closers || []).forEach((closer) => {
+    try {
+      closer();
+    } catch (err) {
+      // 已经断开
+    }
+  });
   try {
     session.source.disconnect();
-  } catch (err) {
-    // 已经断开
-  }
-  try {
-    session.processor.disconnect();
   } catch (err) {
     // 已经断开
   }
@@ -428,7 +510,11 @@ async function finishRecording() {
   const total = session.frames.reduce((sum, frame) => sum + frame.length, 0);
   const seconds = total / SAMPLE_RATE;
   if (!session.hasVoice || seconds < MIN_SPEECH_MS / 1000) {
-    setStatus("说话时间太短（不足 0.5 秒），请靠近麦克风完整说一句再试。", "error");
+    if (session.received === 0) {
+      setStatus("麦克风没有采集到任何数据：请检查系统默认输入设备与浏览器授权，或改用 Chrome / Edge。", "error");
+    } else {
+      setStatus("没听到有效语音（不足 0.5 秒）：请靠近麦克风、提高音量再试，说话时音量条应有跳动。", "error");
+    }
     return;
   }
 

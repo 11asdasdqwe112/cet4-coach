@@ -226,6 +226,19 @@ textarea[readonly] { background: #f8fafc; }
   display: block;
 }
 
+/* 已取到的题目图片：固定显示，直到下一次拍照/上传/截屏 */
+.shot-preview {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: #0f172a;
+  display: block;
+}
+
+.shot-preview.hidden { display: none; }
+
 .video-hint {
   position: absolute;
   inset: 0;

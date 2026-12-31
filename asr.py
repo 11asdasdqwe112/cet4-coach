@@ -7,9 +7,12 @@
 from __future__ import annotations
 
 import base64
+import io
 import json
 import logging
+import struct
 import time
+import wave
 
 import requests
 
@@ -21,6 +24,47 @@ TOKEN_CACHE = config.LOG_DIR / "baidu_asr_token.json"
 
 # 未开通服务/账号不对时最常见的提示，多个错误码共用
 _ENABLE_HINT = "请在百度智能云控制台开通语音识别服务，并确认 BAIDU_OCR_API_KEY/SECRET 相同账号。"
+
+
+def inspect_wav(wav_bytes: bytes) -> dict:
+    """读取 WAV 头，返回采样率、声道、位深、时长，用于出错时定位问题。"""
+    try:
+        with wave.open(io.BytesIO(wav_bytes), "rb") as fp:
+            frames = fp.getnframes()
+            rate = fp.getframerate()
+            return {
+                "rate": rate,
+                "channels": fp.getnchannels(),
+                "width": fp.getsampwidth() * 8,
+                "seconds": round(frames / rate, 2) if rate else 0.0,
+                "peak": _peak_of(wav_bytes),
+            }
+    except Exception:  # noqa: BLE001 - 头不合法时也要能继续处理
+        return {"rate": 0, "channels": 0, "width": 0, "seconds": 0.0, "peak": 0.0}
+
+
+def _peak_of(wav_bytes: bytes) -> float:
+    """粗略计算 PCM 峰值（0-1），用于判断是否为静音。"""
+    body = wav_bytes[44:]
+    if not body:
+        return 0.0
+    count = len(body) // 2
+    if not count:
+        return 0.0
+    try:
+        samples = struct.unpack("<" + "h" * count, body[: count * 2])
+    except struct.error:
+        return 0.0
+    return round(max(abs(s) for s in samples) / 32768, 4)
+
+
+def _pcm_of(wav_bytes: bytes) -> bytes:
+    """去掉 WAV 头，只保留 PCM 数据。"""
+    try:
+        with wave.open(io.BytesIO(wav_bytes), "rb") as fp:
+            return fp.readframes(fp.getnframes())
+    except Exception:  # noqa: BLE001
+        return wav_bytes[44:]
 
 
 class ASRError(RuntimeError):
@@ -102,10 +146,25 @@ class BaiduASR:
         """16k/单声道/16bit 的 WAV 字节流 -> 识别文本（可能为空字符串）。"""
         if not wav_bytes:
             raise ASRError("没有收到录音数据，请重新录制。")
-        dev_pid = config.ASR_DEV_PID.get(lang, config.ASR_DEV_PID["cn"])
-        return self._request(wav_bytes, dev_pid, retry=True)
 
-    def _request(self, wav_bytes: bytes, dev_pid: int, retry: bool) -> str:
+        info = inspect_wav(wav_bytes)
+        logger.info("收到录音：%.2f 秒 / %s Hz / %s 声道 / %s bit / 峰值 %s",
+                    info["seconds"], info["rate"], info["channels"], info["width"], info["peak"])
+        if info["seconds"] < 0.9:
+            raise ASRError(
+                f"录音只有 {info['seconds']:.1f} 秒，太短了：请完整说一句，说完停顿约 1 秒再松开。"
+            )
+        if info["peak"] < 0.01:
+            raise ASRError(
+                "这段录音几乎没有声音：请确认麦克风没有被静音、音量不为 0，然后靠近一点再说一次。"
+            )
+
+        dev_pid = config.ASR_DEV_PID.get(lang, config.ASR_DEV_PID["cn"])
+        return self._request(wav_bytes, dev_pid, retry=True, info=info, lang=lang)
+
+    def _request(self, wav_bytes: bytes, dev_pid: int, retry: bool,
+                 info: dict | None = None, lang: str = "cn") -> str:
+        info = info or inspect_wav(wav_bytes)
         payload = {
             "format": "wav",
             "rate": 16000,
@@ -136,9 +195,29 @@ class BaiduASR:
             # token 失效/鉴权失败：清缓存后重试一次
             self._clear_token()
             logger.info("语音识别鉴权失败（err_no=%s），已清缓存重试。", err_no)
-            return self._request(wav_bytes, dev_pid, retry=False)
+            return self._request(wav_bytes, dev_pid, retry=False, info=info, lang=lang)
+        if err_no == 3307 and lang == "en" and retry:
+            # 英文模型遇到中文语音时常见 3307，退回普通话模型再试一次
+            logger.info("英文模型返回 3307，改用普通话模型重试。")
+            return self._request(wav_bytes, config.ASR_DEV_PID["cn"], retry=False, info=info, lang="cn")
 
-        raise ASRError(f"语音识别失败（错误码 {err_no}：{data.get('err_msg') or '未知错误'}）。{_ENABLE_HINT}")
+        self._dump_failed(wav_bytes, err_no)
+        detail = (f"录音 {info['seconds']:.1f} 秒、峰值 {info['peak']}、"
+                  f"{info['rate']} Hz / {info['channels']} 声道 / {info['width']} bit")
+        raise ASRError(
+            f"语音识别失败（错误码 {err_no}：{data.get('err_msg') or '未知错误'}，{detail}）。"
+            "该段录音已保存为 logs/asr_failed.wav，便于复现排查。"
+        )
+
+    @staticmethod
+    def _dump_failed(wav_bytes: bytes, err_no: int) -> None:
+        """保存最近一次失败的录音，便于复现与排查。"""
+        try:
+            config.LOG_DIR.mkdir(parents=True, exist_ok=True)
+            (config.LOG_DIR / "asr_failed.wav").write_bytes(wav_bytes)
+            logger.warning("识别失败（err_no=%s），录音已保存到 logs/asr_failed.wav", err_no)
+        except OSError:
+            pass
 
 
 transcribe = BaiduASR().transcribe
