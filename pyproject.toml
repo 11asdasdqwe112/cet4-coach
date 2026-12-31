@@ -9,3 +9,5 @@ select = ["E9", "F"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# 让 `pytest` 直接可跑（不必 `python -m pytest`）：项目根加入 sys.path，测试才能 import asr/grader 等模块
+pythonpath = ["."]
